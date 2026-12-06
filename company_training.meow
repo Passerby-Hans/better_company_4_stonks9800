@@ -1,5 +1,5 @@
 -- ============================================================
--- Better Company —— STONKS-9800 公司培养与十倍研发 (v2.0)
+-- Better Company —— STONKS-9800 公司培养与十倍研发 (v2.0.1)
 --
 -- 用法：「业务投资」→「公司培养」，也可在普通游戏画面按 F6。
 --       「研发」→「10 倍研发」，以十倍点数立即结算一次十倍研发，每公司每月一次。
@@ -42,6 +42,18 @@ ctr_commas = fun (v) {
 
 ctr_log = fun (msg) {
   show_debug_message("[BetterCompany] " + msg)
+}
+
+bc_clear_dialog_click = fun () {
+  mouse_clear(mb_left)
+}
+
+bc_notify = fun (title, message) {
+  mods_notify(title, message, 0, 0, bc_clear_dialog_click)
+}
+
+bc_window_open = fun () {
+  return instance_exists(o_window) or instance_exists(o_window_q) or instance_exists(o_vn)
 }
 
 -- 当前“年月”的序号（年 × 12 + 月 - 1）；拿不到日期时返回 -1
@@ -291,7 +303,7 @@ ctr_why_text = fun (why) {
 ctr_show_menu = fun () {
   let comp = mod.req_comp
   if (comp < 1) {
-    mods_notify(txt("ctrain_title"), txt("ctrain_msg_no_company"), 0, 0)
+    bc_notify(txt("ctrain_title"), txt("ctrain_msg_no_company"))
     return
   }
   let n = 0
@@ -332,10 +344,12 @@ ctr_show_menu = fun () {
 
 -- 菜单里点了「取消」/「返回」
 ctr_cb_cancel = fun () {
+  bc_clear_dialog_click()
 }
 
 -- 菜单里点了「开始培养」：再确认一次
 ctr_cb_train = fun () {
+  bc_clear_dialog_click()
   let n = 0
   if (is_array(mod.req_ids)) { n = array_length(mod.req_ids) }
   let cost = ctr_cost(ctr_reserve(mod.req_comp), n)
@@ -347,6 +361,7 @@ ctr_cb_train = fun () {
 
 -- 确认框里点了「确认」：执行并汇报
 ctr_cb_confirm = fun () {
+  bc_clear_dialog_click()
   let r = ctr_train()
   if (r.ok == 1) {
     let msg = txt("ctrain_done_a") + string(r.n) + txt("ctrain_done_b") + ctr_commas(r.cost)
@@ -355,9 +370,9 @@ ctr_cb_confirm = fun () {
     msg = msg + " / " + txt("ctrain_done_pre") + " +" + ctr_commas(r.g_pre)
     msg = msg + "\n" + txt("ctrain_done_xp") + " +" + ctr_commas(r.g_xp)
     msg = msg + "\n" + txt("ctrain_done_note")
-    mods_notify(txt("ctrain_title"), msg, 0, 0)
+    bc_notify(txt("ctrain_title"), msg)
   } else {
-    mods_notify(txt("ctrain_title"), ctr_why_text(r.why), 0, 0)
+    bc_notify(txt("ctrain_title"), ctr_why_text(r.why))
   }
 }
 
@@ -366,19 +381,20 @@ ctr_cb_confirm = fun () {
 -- ============================================================
 
 ctr_hotkey = fun () {
-  let pressed = keyboard_check_pressed(vk_f6)
-  if (!pressed) { return }
-  -- 有对话框开着时不响应（冻结期间 step 本来就不会被调用，这里只是保险）
-  if (instance_exists(o_window_q)) { return }
+  if (!instance_exists(o_control) or !keyboard_check_pressed(vk_f6)) { return false }
+  if (bc_window_open() or instance_exists(o_advisor)) { return false }
+  keyboard_clear(vk_f6)
+  bc_clear_dialog_click()
   ctr_log("hotkey")
   ctr_cb_entry()
+  return true
 }
 
 -- 打开培养菜单：采集当前的公司与员工名单
 ctr_cb_entry = fun () {
   let comp = ctr_my_company()
   if (comp < 1) {
-    mods_notify(txt("ctrain_title"), txt("ctrain_msg_no_company"), 0, 0)
+    bc_notify(txt("ctrain_title"), txt("ctrain_msg_no_company"))
     return
   }
   let ids = ctr_merge_scan(ctr_roster(comp), comp)
@@ -440,12 +456,13 @@ bc_research_problem = fun (comp, month) {
 }
 
 bc_open_research = fun () {
+  bc_clear_dialog_click()
   mod.research_request = undefined
   let comp = ctr_my_company()
   let month = ctr_month_key()
   let why = bc_research_problem(comp, month)
   if (why != "") {
-    mods_notify(txt("bc_research"), txt(why), 0, 0)
+    bc_notify(txt("bc_research"), txt(why))
     return
   }
   let points = bc_number_at("company_points", comp)
@@ -473,20 +490,21 @@ bc_choose_efficiency = fun () { bc_choose_project(2) }
 bc_choose_patents = fun () { bc_choose_project(3) }
 
 bc_choose_project = fun (project) {
+  bc_clear_dialog_click()
   let comp = ctr_my_company()
   let month = ctr_month_key()
   let why = bc_research_problem(comp, month)
   if (why != "") {
-    mods_notify(txt("bc_research"), txt(why), 0, 0)
+    bc_notify(txt("bc_research"), txt(why))
     return
   }
   if (!bc_project_unlocked(project)) {
-    mods_notify(txt("bc_research"), txt("ctrain_msg_changed"), 0, 0)
+    bc_notify(txt("bc_research"), txt("ctrain_msg_changed"))
     return
   }
   let price = bc_research_price(comp, project)
   if (price < 1 or bc_number_at("company_points", comp) < price) {
-    mods_notify(txt("bc_research"), txt("bc_research_poor"), 0, 0)
+    bc_notify(txt("bc_research"), txt("bc_research_poor"))
     return
   }
   mod.research_request = { company: comp, month: month, project: project, price: price }
@@ -528,6 +546,7 @@ bc_scale_stat = fun (before, after) {
 }
 
 bc_confirm_research = fun () {
+  bc_clear_dialog_click()
   let request = mod.research_request
   mod.research_request = undefined
   if (!is_struct(request)) { return }
@@ -535,18 +554,18 @@ bc_confirm_research = fun () {
   let month = ctr_month_key()
   let why = bc_research_problem(comp, month)
   if (why != "") {
-    mods_notify(txt("bc_research"), txt(why), 0, 0)
+    bc_notify(txt("bc_research"), txt(why))
     return
   }
   let project = request.project
   let cost = bc_research_price(comp, project)
   if (comp != request.company or month != request.month or cost != request.price or !bc_project_unlocked(project)) {
-    mods_notify(txt("bc_research"), txt("ctrain_msg_changed"), 0, 0)
+    bc_notify(txt("bc_research"), txt("ctrain_msg_changed"))
     return
   }
   let points = bc_number_at("company_points", comp)
   if (cost < 1 or points < cost) {
-    mods_notify(txt("bc_research"), txt("bc_research_poor"), 0, 0)
+    bc_notify(txt("bc_research"), txt("bc_research_poor"))
     return
   }
 
@@ -554,7 +573,7 @@ bc_confirm_research = fun () {
   let grade = irandom(2)
   let result = asset_get_index(bc_result_names[project] + string(grade))
   if (is_undefined(before) or result < 0) {
-    mods_notify(txt("bc_research"), txt("bc_research_missing"), 0, 0)
+    bc_notify(txt("bc_research"), txt("bc_research_missing"))
     return
   }
 
@@ -593,13 +612,13 @@ bc_confirm_research = fun () {
   if (brand > before.brand) {
     message = message + "\n" + txt(1340) + " +" + ctr_commas(brand - before.brand)
   }
-  mods_notify(txt("bc_research_done"), message, 0, 0)
+  bc_notify(txt("bc_research_done"), message)
 }
 
 -- 在艾米的原版业务投资和研发页提供入口。用原版选项识别页面。
 bc_advisor_action = fun () {
   if (!instance_exists(o_control) or !instance_exists(o_advisor)) { return 0 }
-  if (instance_exists(o_window) or instance_exists(o_window_q) or instance_exists(o_vn)) { return 0 }
+  if (bc_window_open()) { return 0 }
   if (ctr_my_company() < 1) { return 0 }
   let advisor = instance_find(o_advisor, 0)
   if (!variable_instance_exists(advisor, "button_text") or !variable_instance_exists(advisor, "buttons")) { return 0 }
@@ -622,10 +641,13 @@ bc_menu_hover = fun (y) {
 }
 
 bc_menu_input = fun () {
+  if (ctr_hotkey()) { return }
   if (!mouse_check_button_pressed(mb_left)) { return }
   let action = bc_advisor_action()
   if (action == 0 or !bc_menu_hover(bc_menu_y())) { return }
-  mouse_clear(mb_left)
+  bc_clear_dialog_click()
+  -- 顾问界面直接读鼠标确认，打开原生弹窗前先退出顾问选项。
+  instance_destroy(instance_find(o_advisor, 0))
   if (action == 1) { ctr_cb_entry() }
   if (action == 2) { bc_open_research() }
 }
@@ -684,7 +706,7 @@ mod = {
   description_ko: "사업 투자 또는 F6에서 사원 연수를, 연구 개발에서 10배 연구 개발을 이용할 수 있습니다. 각각 월 1회.",
   description_zh: "从业务投资或 F6 打开公司培养，从研发打开 10 倍研发。两项功能各限每个自然月一次。",
   description_zht: "從業務投資或 F6 開啟公司培養，從研發開啟 10 倍研發。兩項功能各限每個自然月一次。",
-  version: "2.0",
+  version: "2.0.1",
 
   -- ===== 可调参数 =====
   cost_rate: 0.10,       -- 费用 = 储备金 × cost_rate × (1 + cost_per_worker × 员工数)
@@ -711,11 +733,6 @@ mod = {
     mod.req_comp = -1
     mod.req_ids = []
     mod.research_request = undefined
-  },
-
-  -- 对话框打开期间（游戏冻结时）不会被调用；只在没有对话框的普通帧里响应按键
-  step: fun () {
-    ctr_hotkey()
   },
 
   input_capture: fun () { bc_menu_input() },
