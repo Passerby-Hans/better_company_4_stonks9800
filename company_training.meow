@@ -1,8 +1,8 @@
 -- ============================================================
--- Company Training —— STONKS-9800「公司培养」mod (v1.9)
+-- Better Company —— STONKS-9800 公司培养与十倍研发 (v2.0)
 --
--- 用法：游戏进行中按 F6 → 「公司培养」菜单 → 开始培养 → 确认。
---       对话框开着的时候游戏是冻结的（step 不被调用），先关掉别的窗口再按。
+-- 用法：「业务投资」→「公司培养」，也可在普通游戏画面按 F6。
+--       「研发」→「10 倍研发」，以十倍点数立即结算一次十倍研发，每公司每月一次。
 -- 效果：花费 公司储备金 × cost_rate × (1 + cost_per_worker × 员工数)，
 --       让公司全体员工的智力 / 魅力 / 精度 / 经验各提升 stat_max × gain_rate，
 --       每个自然月限一次。
@@ -41,7 +41,7 @@ ctr_commas = fun (v) {
 }
 
 ctr_log = fun (msg) {
-  show_debug_message("[CompanyTraining] " + msg)
+  show_debug_message("[BetterCompany] " + msg)
 }
 
 -- 当前“年月”的序号（年 × 12 + 月 - 1）；拿不到日期时返回 -1
@@ -231,6 +231,7 @@ ctr_bump = fun (arr, h, gain, cap) {
 ctr_train = fun () {
   let comp = ctr_my_company()
   if (comp < 1) { return { ok: 0, why: "no_company", n: 0, cost: 0 } }
+  if (comp != mod.req_comp) { return { ok: 0, why: "changed", n: 0, cost: 0 } }
   if (!is_array(mod.req_ids)) { return { ok: 0, why: "changed", n: 0, cost: 0 } }
   let ids = mod.req_ids
   let n = array_length(ids)
@@ -302,7 +303,7 @@ ctr_show_menu = fun () {
   let msg = txt("ctrain_l_company") + ": " + ctr_company_name(comp)
   msg = msg + "\n" + txt("ctrain_l_staff") + ": " + string(n)
   msg = msg + "\n" + txt("ctrain_l_reserve") + ": " + ctr_commas(reserve)
-  msg = msg + "\n" + txt("ctrain_formula_a") + string(round(mod.cost_rate * 100)) + txt("ctrain_formula_b") + string(mod.cost_per_worker) + txt("ctrain_formula_c")
+  msg = msg + "\n" + txt("ctrain_formula_a") + string(round(mod.cost_rate * 100)) + txt("ctrain_formula_b") + string_format(mod.cost_per_worker, 0, 3) + txt("ctrain_formula_c")
   msg = msg + "\n" + txt("ctrain_l_cost") + ": " + ctr_commas(cost)
   msg = msg + "\n" + txt("ctrain_l_effect") + ": " + txt("ctrain_effect_a") + string(gain) + txt("ctrain_effect_b") + string(mod.stat_max) + txt("ctrain_effect_c")
   msg = msg + "\n" + txt("ctrain_limit")
@@ -386,20 +387,304 @@ ctr_cb_entry = fun () {
   ctr_show_menu()
 }
 
+-- ============================================================
+-- Better Company · 10 倍研发
+-- ============================================================
+
+bc_result_names = ["rnd_pastgen_", "rnd_nextgen_", "rnd_eff_", "rnd_portfolio_"]
+bc_project_names = [2648, 1373, 1375, 1377]
+bc_batch_size = 10
+
+bc_number_at = fun (field, index) {
+  if (!variable_global_exists(field)) { return undefined }
+  let values = variable_global_get(field)
+  if (!is_array(values)) { return undefined }
+  if (index < 0 or index >= array_length(values)) { return undefined }
+  let value = values[index]
+  if (!is_real(value) or is_nan(value) or is_infinity(value)) { return undefined }
+  return value
+}
+
+bc_bonus = fun (department) {
+  let level = bc_number_at("mycomp_level_bonus", department)
+  if (is_undefined(level)) { return 0 }
+  return level
+}
+
+bc_project_unlocked = fun (project) {
+  if (project == 0) { return bc_bonus(3) > 0 and bc_bonus(3) < 3 }
+  if (project == 1) { return bc_bonus(3) >= 3 }
+  if (project == 2) { return bc_bonus(1) > 0 }
+  if (project == 3) { return bc_bonus(5) > 0 }
+  return false
+}
+
+bc_research_price = fun (comp, project) {
+  let assets = bc_number_at("company_price", comp)
+  if (is_undefined(assets) or assets <= 0) { return -1 }
+  let cost = max(50, 30 * round(assets / 100000000))
+  let finance = bc_bonus(5)
+  if ((project == 2 and finance >= 3) or (project == 3 and finance >= 2)) {
+    cost = round(cost * 0.7)
+  }
+  return cost * bc_batch_size
+}
+
+bc_research_problem = fun (comp, month) {
+  if (comp < 1) { return "ctrain_msg_no_company" }
+  if (month < 0) { return "ctrain_msg_changed" }
+  if (mod.last_research[comp] >= month) { return "bc_research_used" }
+  if (variable_global_exists("rnd_in_process") and global.rnd_in_process) { return "bc_research_busy" }
+  if (is_undefined(bc_number_at("company_points", comp))) { return "bc_research_missing" }
+  return ""
+}
+
+bc_open_research = fun () {
+  mod.research_request = undefined
+  let comp = ctr_my_company()
+  let month = ctr_month_key()
+  let why = bc_research_problem(comp, month)
+  if (why != "") {
+    mods_notify(txt("bc_research"), txt(why), 0, 0)
+    return
+  }
+  let points = bc_number_at("company_points", comp)
+  let message = txt(1354) + ": " + ctr_commas(points) + "\n" + txt("bc_research_rule")
+  let options = []
+  let actions = [bc_choose_small, bc_choose_next, bc_choose_efficiency, bc_choose_patents]
+  let project = 0
+  while (project < array_length(bc_project_names)) {
+    if (bc_project_unlocked(project)) {
+      let price = bc_research_price(comp, project)
+      let label = txt(bc_project_names[project]) + " · " + ctr_commas(price)
+      if (price > 0 and points >= price) { array_push(options, [label, actions[project]]) }
+      else { message = message + "\n" + label + " · " + txt("bc_research_poor") }
+    }
+    project += 1
+  }
+  if (array_length(options) == 0) { message = message + "\n" + txt("bc_research_no_options") }
+  array_push(options, [txt("ctrain_btn_back"), ctr_cb_cancel])
+  create_question_many(txt("bc_research"), message, options)
+}
+
+bc_choose_small = fun () { bc_choose_project(0) }
+bc_choose_next = fun () { bc_choose_project(1) }
+bc_choose_efficiency = fun () { bc_choose_project(2) }
+bc_choose_patents = fun () { bc_choose_project(3) }
+
+bc_choose_project = fun (project) {
+  let comp = ctr_my_company()
+  let month = ctr_month_key()
+  let why = bc_research_problem(comp, month)
+  if (why != "") {
+    mods_notify(txt("bc_research"), txt(why), 0, 0)
+    return
+  }
+  if (!bc_project_unlocked(project)) {
+    mods_notify(txt("bc_research"), txt("ctrain_msg_changed"), 0, 0)
+    return
+  }
+  let price = bc_research_price(comp, project)
+  if (price < 1 or bc_number_at("company_points", comp) < price) {
+    mods_notify(txt("bc_research"), txt("bc_research_poor"), 0, 0)
+    return
+  }
+  mod.research_request = { company: comp, month: month, project: project, price: price }
+  let message = txt(bc_project_names[project]) + "\n" + txt("bc_research_spend") + " " + ctr_commas(price) + "\n" + txt("bc_research_rule")
+  create_question_many(txt("bc_research"), message, [
+    [txt("ctrain_btn_yes"), bc_confirm_research],
+    [txt("ctrain_btn_back"), bc_open_research]
+  ])
+}
+
+-- 复用原版结算与通知，通过前后数值差额叠加收益和代价。
+bc_result_snapshot = fun (comp) {
+  let price = bc_number_at("company_price", comp)
+  let profit = bc_number_at("company_profit", comp)
+  let hype = bc_number_at("company_hype", comp)
+  let board = bc_number_at("company_sovet", comp)
+  if (is_undefined(price) or is_undefined(profit) or is_undefined(hype) or is_undefined(board)) { return undefined }
+  if (!variable_global_exists("company_char") or !is_array(global.company_char)) { return undefined }
+  if (comp >= array_length(global.company_char) or !is_array(global.company_char[comp])) { return undefined }
+  let stats = global.company_char[comp]
+  if (array_length(stats) <= 3 or !is_real(stats[1]) or !is_real(stats[3])) { return undefined }
+  if (!variable_global_exists("mycomp_hvylya") or !is_array(global.mycomp_hvylya)) { return undefined }
+  if (array_length(global.mycomp_hvylya) < 5) { return undefined }
+  let wave = []
+  let i = 0
+  while (i <= 4) {
+    array_push(wave, global.mycomp_hvylya[i])
+    i += 1
+  }
+  return { price: price, profit: profit, hype: hype, board: board, quality: stats[1], brand: stats[3], wave: wave }
+}
+
+bc_scale_additive = fun (before, after) {
+  return before + bc_batch_size * (after - before)
+}
+
+bc_scale_stat = fun (before, after) {
+  return clamp(bc_scale_additive(before, after), min(0, before), max(100, before))
+}
+
+bc_confirm_research = fun () {
+  let request = mod.research_request
+  mod.research_request = undefined
+  if (!is_struct(request)) { return }
+  let comp = ctr_my_company()
+  let month = ctr_month_key()
+  let why = bc_research_problem(comp, month)
+  if (why != "") {
+    mods_notify(txt("bc_research"), txt(why), 0, 0)
+    return
+  }
+  let project = request.project
+  let cost = bc_research_price(comp, project)
+  if (comp != request.company or month != request.month or cost != request.price or !bc_project_unlocked(project)) {
+    mods_notify(txt("bc_research"), txt("ctrain_msg_changed"), 0, 0)
+    return
+  }
+  let points = bc_number_at("company_points", comp)
+  if (cost < 1 or points < cost) {
+    mods_notify(txt("bc_research"), txt("bc_research_poor"), 0, 0)
+    return
+  }
+
+  let before = bc_result_snapshot(comp)
+  let grade = irandom(2)
+  let result = asset_get_index(bc_result_names[project] + string(grade))
+  if (is_undefined(before) or result < 0) {
+    mods_notify(txt("bc_research"), txt("bc_research_missing"), 0, 0)
+    return
+  }
+
+  script_execute(result)
+  let after = bc_result_snapshot(comp)
+  let price = before.price * power(after.price / before.price, bc_batch_size)
+  global.company_price[comp] = price
+  global.company_profit[comp] = bc_scale_additive(before.profit, after.profit)
+  global.company_hype[comp] = bc_scale_additive(before.hype, after.hype)
+  global.company_sovet[comp] = bc_scale_additive(before.board, after.board)
+  let quality = bc_scale_stat(before.quality, after.quality)
+  let brand = bc_scale_stat(before.brand, after.brand)
+  global.company_char[comp][1] = quality
+  global.company_char[comp][3] = brand
+  let i = 1
+  while (i < array_length(before.wave)) {
+    if (is_real(before.wave[i]) and is_real(after.wave[i])) {
+      global.mycomp_hvylya[i] = bc_scale_additive(before.wave[i], after.wave[i])
+    }
+    i += 1
+  }
+  global.company_points[comp] = points - cost
+  mod.last_research[comp] = month
+  ctr_log("research x10: company=" + string(comp) + " project=" + string(project) + " grade=" + string(grade) + " points=" + string(cost))
+  let message = txt(bc_project_names[project]) + "\n" + txt("bc_research_spend") + " " + ctr_commas(cost)
+  if (price > before.price) { message = message + "\n" + txt(1357) + " +" + ctr_commas(price - before.price) }
+  if (after.profit > before.profit) {
+    let delta = round((global.company_profit[comp] - before.profit) * 100)
+    message = message + "\n" + txt("bc_research_profit") + " +" + string(delta)
+  }
+  if (quality != before.quality) {
+    let sign = ""
+    if (quality > before.quality) { sign = "+" }
+    message = message + "\n" + txt(1338) + " " + sign + ctr_commas(quality - before.quality)
+  }
+  if (brand > before.brand) {
+    message = message + "\n" + txt(1340) + " +" + ctr_commas(brand - before.brand)
+  }
+  mods_notify(txt("bc_research_done"), message, 0, 0)
+}
+
+-- 在艾米的原版业务投资和研发页提供入口。用原版选项识别页面。
+bc_advisor_action = fun () {
+  if (!instance_exists(o_control) or !instance_exists(o_advisor)) { return 0 }
+  if (instance_exists(o_window) or instance_exists(o_window_q) or instance_exists(o_vn)) { return 0 }
+  if (ctr_my_company() < 1) { return 0 }
+  let advisor = instance_find(o_advisor, 0)
+  if (!variable_instance_exists(advisor, "button_text") or !variable_instance_exists(advisor, "buttons")) { return 0 }
+  let labels = variable_instance_get(advisor, "button_text")
+  let count = variable_instance_get(advisor, "buttons")
+  if (!is_array(labels) or count < 3 or array_length(labels) < 3) { return 0 }
+  if (!is_string(labels[0]) or !is_string(labels[1]) or !is_string(labels[2])) { return 0 }
+  if (string_pos(txt(1375), labels[1]) > 0 and string_pos(txt(1377), labels[2]) > 0) { return 2 }
+  if (string_pos(txt(1344), labels[0]) > 0 and string_pos(txt(1346), labels[1]) > 0) { return 1 }
+  return 0
+}
+
+bc_menu_y = fun () {
+  if (variable_global_exists("y_new_offset")) { return 232 + global.y_new_offset }
+  return 232
+}
+
+bc_menu_hover = fun (y) {
+  return point_in_rectangle(mouse_x_get(), mouse_y_get(), 345, y, 468, y + 16)
+}
+
+bc_menu_input = fun () {
+  if (!mouse_check_button_pressed(mb_left)) { return }
+  let action = bc_advisor_action()
+  if (action == 0 or !bc_menu_hover(bc_menu_y())) { return }
+  mouse_clear(mb_left)
+  if (action == 1) { ctr_cb_entry() }
+  if (action == 2) { bc_open_research() }
+}
+
+bc_menu_draw = fun () {
+  let action = bc_advisor_action()
+  if (action == 0) { return }
+  let y = bc_menu_y()
+  let label = txt("bc_research")
+  if (action == 1) { label = txt("ctrain_title") }
+
+  let color = draw_get_color()
+  let alpha = draw_get_alpha()
+  let font = draw_get_font()
+  let halign = draw_get_halign()
+  let valign = draw_get_valign()
+
+  draw_set_alpha(1)
+  draw_set_color(global.color2)
+  draw_roundrect(345, y, 468, y + 16, false)
+  draw_set_color(global.color4)
+  if (bc_menu_hover(y)) { draw_set_color(global.color3) }
+  draw_roundrect(345, y, 468, y + 16, true)
+  draw_set_font(global.font)
+  draw_set_halign(fa_center)
+  draw_set_valign(fa_middle)
+  draw_set_color(global.color1)
+  draw_text(406.5, y + 8, label)
+
+  draw_set_halign(halign)
+  draw_set_valign(valign)
+  draw_set_font(font)
+  draw_set_color(color)
+  draw_set_alpha(alpha)
+}
+
+bc_load_months = fun (state, field) {
+  let months = ctr_new_last()
+  if (!is_struct(state) or !variable_struct_exists(state, field)) { return months }
+  let saved = variable_struct_get(state, field)
+  if (!is_array(saved)) { return months }
+  let i = 0
+  while (i < array_length(saved) and i < array_length(months)) {
+    if (is_real(saved[i])) { months[i] = saved[i] }
+    i += 1
+  }
+  return months
+}
+
 mod = {
-  name: "Company Training",
-  description: "Press F6 in game to open Staff Training: spend 10% x (1 + 0.002 x staff) of the company's reserve to raise Int / Cha / Pre / Experience by 10% of the cap for each participating employee. Once per month.",
-  name_uk: "Корпоративне навчання",
-  description_uk: "Натисніть F6 у грі, щоб відкрити «Навчання персоналу»: витратити 10% x (1 + 0.002 x кількість працівників) резерву компанії, щоб усі працівники отримали +10% від максимуму до Інтелекту / Харизми / Ретельності / Досвіду. Раз на місяць.",
-  name_ja: "社員研修",
-  description_ja: "ゲーム中に F6 を押すと「社員研修」が開きます: 会社の準備金の 10% x (1 + 0.002 x 従業員数) を消費し、全従業員の知性 / カリスマ / 正確さ / 職歴が上限の 10% ずつ上昇。毎月 1 回。",
-  name_ko: "사원 연수",
-  description_ko: "게임 중 F6 키로 '사원 연수'를 엽니다: 회사 준비금의 10% x (1 + 0.002 x 직원 수)을 소비해 전체 직원의 지성 / 매력 / 정밀 / 경험이 각각 최대치의 10%만큼 상승합니다. 매달 1회.",
-  name_zh: "公司培养",
-  description_zh: "游戏中按 F6 打开「公司培养」: 花费公司储备金的 10% x（1 + 0.002 x 员工数），让全体员工的智力 / 魅力 / 精度 / 经验各提升上限的 10%。每个自然月限一次。",
-  name_zht: "公司培養",
-  description_zht: "遊戲中按 F6 開啟「公司培養」: 花費公司儲備金的 10% x（1 + 0.002 x 員工數），讓全體員工的智力 / 魅力 / 精度 / 經驗各提升上限的 10%。每個自然月限一次。",
-  version: "1.9",
+  -- 存档按脚本路径匹配模组，沿用 company_training 的入口文件。
+  name: "better_company",
+  description: "Company Training in Business Investment (or F6) and 10x R&D in Research & Development. Each is available once per calendar month.",
+  description_uk: "Навчання персоналу в бізнес-інвестиціях (або F6) та 10-кратні дослідження в меню R&D. Кожна дія доступна раз на місяць.",
+  description_ja: "事業投資（または F6）から社員研修、研究開発から10倍研究開発を利用できます。それぞれ月に1回。",
+  description_ko: "사업 투자 또는 F6에서 사원 연수를, 연구 개발에서 10배 연구 개발을 이용할 수 있습니다. 각각 월 1회.",
+  description_zh: "从业务投资或 F6 打开公司培养，从研发打开 10 倍研发。两项功能各限每个自然月一次。",
+  description_zht: "從業務投資或 F6 開啟公司培養，從研發開啟 10 倍研發。兩項功能各限每個自然月一次。",
+  version: "2.0",
 
   -- ===== 可调参数 =====
   cost_rate: 0.10,       -- 费用 = 储备金 × cost_rate × (1 + cost_per_worker × 员工数)
@@ -408,11 +693,13 @@ mod = {
   stat_max: 100,         -- 属性上限；已达到或超过上限的属性不再提升
 
   -- ===== 运行时状态 =====
-  -- 各公司槽位上次培养的年月序号，-1 = 从未；随存档保存
-  last_month: [],
+  -- 各公司槽位上次使用的年月序号，-1 = 从未；随存档保存
+  last_month: ctr_new_last(),
+  last_research: ctr_new_last(),
   -- 打开菜单时采集的公司槽位与员工名单（只在打开菜单 → 确认这段时间内有效）
   req_comp: -1,
   req_ids: [],
+  research_request: undefined,
 
   start_game: fun () {
     -- 词条注册：add_loc_strings 依赖 global.trans，必须放在这里而不能放文件顶层。
@@ -420,8 +707,10 @@ mod = {
     add_loc_strings(mods_csv_load("company_training", "\t"))
     -- 每次进入游戏先清空冷却记录；读档时 load_data 会写回存档里的值
     mod.last_month = ctr_new_last()
+    mod.last_research = ctr_new_last()
     mod.req_comp = -1
     mod.req_ids = []
+    mod.research_request = undefined
   },
 
   -- 对话框打开期间（游戏冻结时）不会被调用；只在没有对话框的普通帧里响应按键
@@ -429,26 +718,19 @@ mod = {
     ctr_hotkey()
   },
 
+  input_capture: fun () { bc_menu_input() },
+  draw_end: fun () { bc_menu_draw() },
+
   save_data: fun () {
-    let last = mod.last_month
-    if (!is_array(last)) { last = [] }
-    let st = { v: 2, last_month: last }
-    return st
+    return { v: 3, last_month: mod.last_month, last_research: mod.last_research }
   },
 
   load_data: fun (state) {
-    -- 先恢复默认，再按存档覆盖（顺序不能反）
-    mod.last_month = ctr_new_last()
-    if (!is_struct(state)) { return }
-    if (!variable_struct_exists(state, "last_month")) { return }
-    let src = state.last_month
-    if (!is_array(src)) { return }
-    let i = 0
-    while (i < array_length(src) and i < array_length(mod.last_month)) {
-      let v = src[i]
-      if (!is_undefined(v) and !is_string(v)) { mod.last_month[i] = v }
-      i += 1
-    }
+    mod.last_month = bc_load_months(state, "last_month")
+    mod.last_research = bc_load_months(state, "last_research")
+    mod.req_comp = -1
+    mod.req_ids = []
+    mod.research_request = undefined
   }
 }
 
