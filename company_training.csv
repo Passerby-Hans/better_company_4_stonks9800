@@ -43,3 +43,4 @@ bc_research_no_options	No 10x R&D project is available right now.	Наразі �
 bc_research_spend	R&D points spent	Витрати очок досліджень	消費する研究ポイント	소비 연구 점수	消耗研发点数	消耗研發點數	Pontos de P&D gastos	better_company
 bc_research_profit	Profit coefficient (pp)	Коефіцієнт прибутку (в. п.)	利益係数（ポイント）	이익 계수 (퍼센트포인트)	利润系数（百分点）	利潤係數（百分點）	Coeficiente de lucro (p.p.)	better_company
 bc_research_done	10x R&D completed	Дослідження ×10 завершено	10倍研究開発が完了しました	10배 연구 개발 완료	10 倍研发完成	10 倍研發完成	P&D ×10 concluído	better_company
+bc_release_preview	Launch reward with bonuses	Нагорода за випуск з бонусами	発売報酬（ボーナス込み）	출시 보상 (보너스 포함)	发布奖励（含加成）	發布獎勵（含加成）	Recompensa com bônus	better_company

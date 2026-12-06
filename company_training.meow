@@ -1,5 +1,5 @@
 -- ============================================================
--- Better Company —— STONKS-9800 公司培养与十倍研发 (v2.0.1)
+-- Better Company —— STONKS-9800 公司培养、十倍研发与项目奖励 (v2.1.0)
 --
 -- 用法：「业务投资」→「公司培养」，也可在普通游戏画面按 F6。
 --       「研发」→「10 倍研发」，以十倍点数立即结算一次十倍研发，每公司每月一次。
@@ -684,6 +684,110 @@ bc_menu_draw = fun () {
   draw_set_alpha(alpha)
 }
 
+-- ============================================================
+-- 完成项目
+-- ============================================================
+
+bc_release_quote = fun () {
+  let comp = ctr_my_company()
+  if (comp < 1) { return undefined }
+  let assets = bc_number_at("company_price", comp)
+  if (is_undefined(assets) or assets <= 0) { return undefined }
+  if (!variable_global_exists("levelproject") or !variable_global_exists("company_develop_points_int")
+      or !variable_global_exists("company_develop_points_prec") or !variable_global_exists("company_develop_points_char")) {
+    return undefined
+  }
+  let engine_level = global.levelproject
+  if (engine_level < 2 or engine_level > 6) { return undefined }
+  let rate_script = asset_get_index("company_project_koef")
+  let reward_script = asset_get_index("company_project_release_rewards")
+  let reserve_script = asset_get_index("rezerv_change")
+  if (rate_script < 0 or reward_script < 0 or reserve_script < 0) { return undefined }
+  let rate = script_execute(rate_script, engine_level)
+  let base = script_execute(reward_script, global.company_develop_points_int,
+    global.company_develop_points_prec, global.company_develop_points_char, rate)
+  if (!is_struct(base)) { return undefined }
+
+  -- 游戏显示的项目等级比内部编号小 1。
+  let level_progress = (engine_level - 2) / 4
+  let level_bonus = 1 + level_progress * level_progress
+  let scale = max(1, assets / 3000000000) * level_bonus
+  -- 上限与现金奖励使用同一等级曲线，5 级上限为资产的 5%。
+  -- 原版现金已高于上限时，保留原版金额。
+  let tier_multiplier = rate * rate * level_bonus
+  let cash_cap = floor(assets * 0.05 * tier_multiplier / 8)
+  return {
+    company: comp, reserve_script: reserve_script, base: base, paid: false,
+    rd: round(base.rd * scale),
+    money: max(base.money, min(round(base.money * scale), cash_cap))
+  }
+}
+
+bc_release_update = fun (control) {
+  if (!variable_instance_exists(control, "finisher") or variable_instance_get(control, "finisher") != 1) {
+    mod.release = undefined
+    return
+  }
+  if (!is_struct(mod.release)) {
+    mod.release = bc_release_quote()
+    return
+  }
+  let quote = mod.release
+  if (quote.paid or quote.company != ctr_my_company()) { return }
+  if (!variable_instance_exists(control, "timerfinisher") or variable_instance_get(control, "timerfinisher") <= 2) { return }
+  if (!variable_instance_exists(control, "finish_got")) { return }
+  let got = variable_instance_get(control, "finish_got")
+  if (!is_struct(got) or got.rd != quote.base.rd or got.money != quote.base.money) { return }
+  let points = bc_number_at("company_points", quote.company)
+  if (is_undefined(points) or is_undefined(bc_number_at("company_rezerv", quote.company))) { return }
+
+  -- 两笔原版奖励都到账之后补差额。原生发布通知会读取同一个结果结构。
+  quote.paid = true
+  let extra_cash = quote.money - got.money
+  if (extra_cash > 0) { script_execute(quote.reserve_script, extra_cash) }
+  global.company_points[quote.company] = points + quote.rd - got.rd
+  got.rd = quote.rd
+  got.money = quote.money
+}
+
+bc_release_draw = fun (control) {
+  -- 公司 → 管理。原版页面编号为 8。
+  if (!variable_global_exists("vybrano") or global.vybrano != 8) { return }
+  if (bc_window_open() or instance_exists(o_advisor)) { return }
+  if (!variable_instance_exists(control, "finisher") or variable_instance_get(control, "finisher") != 0) { return }
+  let quote = bc_release_quote()
+  if (!is_struct(quote)) { return }
+  let layout_script = asset_get_index("company_layout")
+  if (layout_script < 0) { return }
+  let layout = script_execute(layout_script)
+  if (!is_struct(layout) or !variable_struct_exists(layout, "p")) { return }
+
+  let color = draw_get_color()
+  let alpha = draw_get_alpha()
+  let font = draw_get_font()
+  let halign = draw_get_halign()
+  let valign = draw_get_valign()
+
+  -- 原版公司页的纵向基准随显示设置变化，预览放在「完成项目」下方。
+  let x = 358
+  let y = layout.p + 194
+  draw_set_alpha(1)
+  draw_set_color(global.color1)
+  draw_set_font(global.font)
+  draw_set_halign(fa_center)
+  draw_set_valign(fa_middle)
+  draw_text(x, y, txt("bc_release_preview"))
+  let amounts = txt(1354) + " +" + ctr_commas(quote.rd) + "  /  +" + string_thousands(quote.money)
+  let fit = min(1, 214 / max(1, string_width(amounts)))
+  draw_text_transformed(x, y + 13, amounts, fit, fit, 0)
+
+  draw_set_halign(halign)
+  draw_set_valign(valign)
+  draw_set_font(font)
+  draw_set_color(color)
+  draw_set_alpha(alpha)
+}
+
 bc_load_months = fun (state, field) {
   let months = ctr_new_last()
   if (!is_struct(state) or !variable_struct_exists(state, field)) { return months }
@@ -700,13 +804,13 @@ bc_load_months = fun (state, field) {
 mod = {
   -- 存档按脚本路径匹配模组，沿用 company_training 的入口文件。
   name: "better_company",
-  description: "Company Training in Business Investment (or F6) and 10x R&D in Research & Development. Each is available once per calendar month.",
-  description_uk: "Навчання персоналу в бізнес-інвестиціях (або F6) та 10-кратні дослідження в меню R&D. Кожна дія доступна раз на місяць.",
-  description_ja: "事業投資（または F6）から社員研修、研究開発から10倍研究開発を利用できます。それぞれ月に1回。",
-  description_ko: "사업 투자 또는 F6에서 사원 연수를, 연구 개발에서 10배 연구 개발을 이용할 수 있습니다. 각각 월 1회.",
-  description_zh: "从业务投资或 F6 打开公司培养，从研发打开 10 倍研发。两项功能各限每个自然月一次。",
-  description_zht: "從業務投資或 F6 開啟公司培養，從研發開啟 10 倍研發。兩項功能各限每個自然月一次。",
-  version: "2.0.1",
+  description: "Company Training (Business Investment or F6), 10x R&D (Research & Development), and project rewards that grow with company assets and project level.",
+  description_uk: "Навчання персоналу (бізнес-інвестиції або F6), дослідження ×10 та нагороди за проєкти, що зростають із активами компанії й рівнем проєкту.",
+  description_ja: "社員研修（事業投資または F6）、10倍研究開発、会社の資産とプロジェクトのレベルに応じて増える発売報酬。",
+  description_ko: "사원 연수(사업 투자 또는 F6), 10배 연구 개발, 회사 자산과 프로젝트 레벨에 따라 증가하는 출시 보상.",
+  description_zh: "公司培养（业务投资或 F6）、10 倍研发，以及随公司资产和项目等级增长的发布奖励。",
+  description_zht: "公司培養（業務投資或 F6）、10 倍研發，以及隨公司資產和專案等級成長的發布獎勵。",
+  version: "2.1.0",
 
   -- ===== 可调参数 =====
   cost_rate: 0.10,       -- 费用 = 储备金 × cost_rate × (1 + cost_per_worker × 员工数)
@@ -722,6 +826,7 @@ mod = {
   req_comp: -1,
   req_ids: [],
   research_request: undefined,
+  release: undefined,
 
   start_game: fun () {
     -- 词条注册：add_loc_strings 依赖 global.trans，必须放在这里而不能放文件顶层。
@@ -733,10 +838,20 @@ mod = {
     mod.req_comp = -1
     mod.req_ids = []
     mod.research_request = undefined
+    mod.release = undefined
   },
 
   input_capture: fun () { bc_menu_input() },
-  draw_end: fun () { bc_menu_draw() },
+  draw_end: fun () {
+    if (instance_exists(o_control)) {
+      let control = instance_find(o_control, 0)
+      bc_release_update(control)
+      bc_release_draw(control)
+    } else {
+      mod.release = undefined
+    }
+    bc_menu_draw()
+  },
 
   save_data: fun () {
     return { v: 3, last_month: mod.last_month, last_research: mod.last_research }
@@ -748,6 +863,7 @@ mod = {
     mod.req_comp = -1
     mod.req_ids = []
     mod.research_request = undefined
+    mod.release = undefined
   }
 }
 
