@@ -1,0 +1,35 @@
+﻿0	English	Українська	日本語	한국어	简体中文	繁體中文	Português (Brasil)	UI language name
+ctrain_title	Company Training	Корпоративне навчання	社員研修	사원 연수	公司培养	公司培養	Treinamento da Empresa	Company Training
+ctrain_l_company	Company	Компанія	会社	회사	公司	公司	Empresa	Company Training
+ctrain_l_staff	Employees	Працівники	従業員	직원	员工	員工	Funcionários	Company Training
+ctrain_l_reserve	Reserve	Резерв	準備金	준비금	储备金	儲備金	Reserva	Company Training
+ctrain_l_cost	Cost	Витрати	費用	비용	费用	費用	Custo	Company Training
+ctrain_l_effect	Effect	Ефект	効果	효과	效果	效果	Efeito	Company Training
+ctrain_effect_a	All employees: Int / Cha / Pre / XP +	Усі працівники: Інтелект / Харизма / Ретельність / Досвід +	全従業員：知性 / カリスマ / 正確さ / 職歴 +	전체 직원: 지성 / 매력 / 정밀 / 경험 +	全体员工：智力 / 魅力 / 精度 / 经验 各 +	全體員工：智力 / 魅力 / 精度 / 經驗 各 +	Todos os funcionários: Int / Car / Pre / Exp +	Company Training
+ctrain_effect_b	 (max 	 (макс. 	（上限 	 (최대 	（上限 	（上限 	 (máx. 	Company Training
+ctrain_effect_c	)	)	）	)	）	）	)	Company Training
+ctrain_formula_a	Cost = Reserve x 	Витрати = Резерв x 	費用 = 準備金 x 	비용 = 준비금 x 	费用 = 储备金 x 	費用 = 儲備金 x 	Custo = Reserva x 	Company Training
+ctrain_formula_b	% x (1 + 	% x (1 + 	% x (1 + 	% x (1 + 	% x (1 + 	% x (1 + 	% x (1 + 	Company Training
+ctrain_formula_c	 x employees)	 x кількість працівників)	 x 従業員数)	 x 직원 수)	 x 员工数)	 x 員工數)	 x funcionários)	Company Training
+ctrain_limit	Once per calendar month.	Один раз на календарний місяць.	暦月ごとに 1 回。	매달 1회.	每个自然月限一次。	每個自然月限一次。	Uma vez por mês calendário.	Company Training
+ctrain_ready	Available this month.	У цьому місяці доступно.	今月は実施できます。	이번 달 실시 가능.	本月可培养。	本月可培養。	Disponível neste mês.	Company Training
+ctrain_cooldown_a	Already trained this month (	У цьому місяці навчання вже проведено (	今月は実施済み（	이번 달 이미 실시함 (	本月已培养过（	本月已培養過（	Já treinado neste mês (	Company Training
+ctrain_cooldown_b	), available next month.	), доступно з наступного місяця.	）、翌月に再度実施できます。	), 다음 달부터 가능.	），需等到下个月。	），需等到下個月。	), disponível no próximo mês.	Company Training
+ctrain_warn_no_staff	The company has no employees yet.	У компанії ще немає працівників.	会社に従業員がいません。	회사에 직원이 없습니다.	公司还没有员工。	公司還沒有員工。	A empresa ainda não tem funcionários.	Company Training
+ctrain_warn_no_money	Not enough reserve.	Недостатньо резерву.	準備金が不足しています。	준비금이 부족합니다.	储备金不足。	儲備金不足。	Reserva insuficiente.	Company Training
+ctrain_btn_train	Start training	Почати навчання	研修を始める	연수 시작	开始培养	開始培養	Iniciar treinamento	Company Training
+ctrain_btn_cancel	Cancel	Скасувати	キャンセル	취소	取消	取消	Cancelar	Company Training
+ctrain_confirm_a	Spend 	Витратити 	準備金 	준비금 	确认花费 	確認花費 	Gastar 	Company Training
+ctrain_confirm_b	 of the reserve to train all employees?	 резерву на навчання всіх працівників?	 を使って全従業員を研修しますか？	 을(를) 사용해 전체 직원을 연수할까요?	 储备金培养全体员工？	 儲備金培養全體員工？	 da reserva para treinar todos os funcionários?	Company Training
+ctrain_btn_yes	Confirm	Підтвердити	実行する	확인	确认	確認	Confirmar	Company Training
+ctrain_btn_back	Back	Назад	戻る	뒤로	返回	返回	Voltar	Company Training
+ctrain_done_a	Training complete: 	Навчання завершено: 	研修完了：	연수 완료: 	培养完成：	培養完成：	Treinamento concluído: 	Company Training
+ctrain_done_b	 employees, cost: 	 працівників, витрати: 	 名、費用 	명, 비용: 	 名员工，花费 	 名員工，花費 	 funcionários, custo: 	Company Training
+ctrain_done_int	Int	Інтелект	知性	지성	智力	智力	Int	Company Training
+ctrain_done_cha	Cha	Харизма	カリスマ	매력	魅力	魅力	Car	Company Training
+ctrain_done_pre	Pre	Ретельність	正確さ	정밀	精度	精度	Pre	Company Training
+ctrain_done_xp	Experience	Досвід	職歴	경험	经验	經驗	Experiência	Company Training
+ctrain_done_note	Totals gained; attributes already at max are left as is.	Разом набуто; атрибути на максимумі не змінюються.	合計上昇値。上限に達した能力はそのままです。	합계 상승량. 이미 최대치인 능력은 그대로입니다.	以上为合计提升值；已满的属性保持不变。	以上為合計提升值；已滿的屬性保持不變。	Total ganho; atributos já no máximo permanecem.	Company Training
+ctrain_msg_no_company	You don't have a company yet.	У вас ще немає компанії.	まだ会社がありません。	아직 회사가 없습니다.	你还没有自己的公司。	你還沒有自己的公司。	Você ainda não tem uma empresa.	Company Training
+ctrain_msg_maxed	Everyone's attributes are already at max.	Усі атрибути вже на максимумі.	全員の能力がすでに上限に達しています。	모든 직원의 능력이 이미 최대치입니다.	全体员工的属性都已达上限。	全體員工的屬性都已達上限。	Todos os atributos já estão no máximo.	Company Training
+ctrain_msg_changed	Nothing was trained: the situation has changed. Please try again.	Нічого не змінено: ситуація змінилася. Спробуйте ще раз.	状況が変わったため実行しませんでした。もう一度お試しください。	상황이 변경되어 실행하지 않았습니다. 다시 시도하세요.	状态已变化，本次未执行，请重试。	狀態已變化，本次未執行，請重試。	Nada foi treinado: a situação mudou. Tente novamente.	Company Training

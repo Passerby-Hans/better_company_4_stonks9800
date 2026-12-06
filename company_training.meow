@@ -1,0 +1,455 @@
+-- ============================================================
+-- Company Training —— STONKS-9800「公司培养」mod (v1.9)
+--
+-- 用法：游戏进行中按 F6 → 「公司培养」菜单 → 开始培养 → 确认。
+--       对话框开着的时候游戏是冻结的（step 不被调用），先关掉别的窗口再按。
+-- 效果：花费 公司储备金 × cost_rate × (1 + cost_per_worker × 员工数)，
+--       让公司全体员工的智力 / 魅力 / 精度 / 经验各提升 stat_max × gain_rate，
+--       每个自然月限一次。
+-- “全体员工” = 部门名册(global.mycomp_workers) 里的人，加上工作记录里
+--       当前在职于本公司的其他人（未分配部门的新人等）；已离职的不算。
+-- 快捷键：F6。游戏自带的热键是 空格 / 数字键 / Ctrl / F5 / F9，
+--       其它已启用的 mod 用的是 F1 / F2（Cheats）和 Alt / 方向键 / Enter / Esc 等，F6 没有被占用。
+-- 实现（沿用其它 mod 里验证过的写法）：
+--   ① mod 不加 let；跨回调的状态只存 mod.* 字段
+--   ② Catspeak 闭包不捕获外层函数的参数 / 局部变量：菜单回调用无参顶层函数，
+--      点击时从 mod.* / global 重新取值（同时完成二次校验）
+--   ③ 数组下标先钳制再访问（负下标 / 越界会让整个回调静默失效）
+--   ④ 冷却记录（每个公司槽位上次培养的年月）随存档保存：save_data / load_data
+-- ============================================================
+
+ctr_digits = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
+
+ctr_commas = fun (v) {
+  let n = floor(v)
+  let neg = false
+  let out = ""
+  let cnt = 0
+  if (n < 0) {
+    neg = true
+    n = -n
+  }
+  while (n > 0) {
+    if (cnt > 0 and cnt % 3 == 0) { out = "," + out }
+    out = ctr_digits[n % 10] + out
+    n = floor(n / 10)
+    cnt += 1
+  }
+  if (out == "") { out = "0" }
+  if (neg) { out = "-" + out }
+  return out
+}
+
+ctr_log = fun (msg) {
+  show_debug_message("[CompanyTraining] " + msg)
+}
+
+-- 当前“年月”的序号（年 × 12 + 月 - 1）；拿不到日期时返回 -1
+ctr_month_key = fun () {
+  let d = mods_get_date()
+  if (is_undefined(d)) { return -1 }
+  if (!is_struct(d)) { return -1 }
+  if (!variable_struct_exists(d, "year")) { return -1 }
+  if (!variable_struct_exists(d, "month")) { return -1 }
+  return floor(d.year) * 12 + (floor(d.month) - 1)
+}
+
+-- 年月序号 → "YYYY/M"
+ctr_month_text = fun (key) {
+  let y = floor(key / 12)
+  return string(y) + "/" + string(key - y * 12 + 1)
+}
+
+-- 每个公司槽位（1..30）上次培养的年月序号；-1 = 从未培养
+ctr_new_last = fun () {
+  return array_create(31, -1)
+}
+
+ctr_last_month_of = fun (comp) {
+  if (!is_array(mod.last_month)) { return -1 }
+  if (comp < 0 or comp >= array_length(mod.last_month)) { return -1 }
+  let v = mod.last_month[comp]
+  if (is_undefined(v) or is_string(v)) { return -1 }
+  return v
+}
+
+-- 玩家自己的公司槽位；没有可用公司时返回 -1
+ctr_my_company = fun () {
+  if (!variable_global_exists("player_compnumber")) { return -1 }
+  let comp = global.player_compnumber
+  if (is_undefined(comp)) { return -1 }
+  comp = floor(comp)
+  if (comp < 1 or comp > 30) { return -1 }
+  if (variable_global_exists("company_liq")) {
+    if (is_array(global.company_liq)) {
+      if (comp < array_length(global.company_liq)) {
+        if (global.company_liq[comp] == 1) { return -1 }
+      }
+    }
+  }
+  return comp
+}
+
+-- 有效的人员下标上限（global.human_kol）；拿不到时返回 0
+ctr_human_cap = fun () {
+  if (!variable_global_exists("human_kol")) { return 0 }
+  let n = global.human_kol
+  if (is_undefined(n)) { return 0 }
+  n = floor(n)
+  if (n < 1 or n > 5000) { return 0 }
+  return n
+}
+
+ctr_reserve = fun (comp) {
+  if (!variable_global_exists("company_rezerv")) { return 0 }
+  let r = global.company_rezerv
+  if (!is_array(r)) { return 0 }
+  if (comp < 0 or comp >= array_length(r)) { return 0 }
+  if (is_undefined(r[comp])) { return 0 }
+  return r[comp]
+}
+
+ctr_company_name = fun (comp) {
+  if (!variable_global_exists("company_name")) { return "" }
+  let a = global.company_name
+  if (!is_array(a)) { return "" }
+  if (comp < 0 or comp >= array_length(a)) { return "" }
+  if (is_undefined(a[comp])) { return "" }
+  if (!is_string(a[comp])) { return "" }
+  return a[comp]
+}
+
+-- 费用 = 储备金 × cost_rate × (1 + cost_per_worker × 员工数)，向下取整
+ctr_cost = fun (reserve, n) {
+  return floor(reserve * mod.cost_rate * (1 + mod.cost_per_worker * n))
+}
+
+-- 每项属性的提升量 = stat_max × gain_rate，四舍五入取整
+ctr_gain = fun () {
+  return round(mod.stat_max * mod.gain_rate)
+}
+
+ctr_in_list = fun (list, v) {
+  let i = 0
+  while (i < array_length(list)) {
+    if (list[i] == v) { return true }
+    i += 1
+  }
+  return false
+}
+
+-- ============================================================
+-- 员工名单
+-- ============================================================
+
+-- 部门名册：global.mycomp_workers[部门] = 该部门的员工下标（去重，下标 0 是玩家本人，不计入）
+ctr_roster = fun (comp) {
+  let ids = []
+  let cap = ctr_human_cap()
+  if (cap < 1 or comp < 1) { return ids }
+  if (variable_global_exists("mycomp_workers")) {
+    let w = global.mycomp_workers
+    if (is_array(w)) {
+      let d = 0
+      while (d < array_length(w)) {
+        let row = w[d]
+        if (is_array(row)) {
+          let k = 0
+          while (k < array_length(row)) {
+            let v = row[k]
+            if (!is_undefined(v) and !is_string(v)) {
+              let hid = floor(v)
+              if (hid >= 1 and hid <= cap) {
+                if (!ctr_in_list(ids, hid)) { array_push(ids, hid) }
+              }
+            }
+            k += 1
+          }
+        }
+        d += 1
+      }
+    }
+  }
+  return ids
+}
+
+-- 用游戏自己的任职查询读取当前公司（工作记录保存在 DS 列表中）。
+ctr_works_here = fun (h, comp) {
+  if (!variable_global_exists("human_list")) { return false }
+  let all = global.human_list
+  if (!is_array(all)) { return false }
+  if (h < 1 or h >= array_length(all)) { return false }
+  if (is_undefined(all[h])) { return false }
+  return get_workplace_human(h, 0) == comp
+}
+
+-- 补入没有分配部门、但仍在本公司任职的自由员工。
+ctr_merge_scan = fun (ids, comp) {
+  let cap = ctr_human_cap()
+  let h = 1
+  while (h <= cap) {
+    if (!ctr_in_list(ids, h) and ctr_works_here(h, comp)) {
+      array_push(ids, h)
+    }
+    h += 1
+  }
+  return ids
+}
+
+-- ============================================================
+-- 培养
+-- ============================================================
+
+-- 智力、魅力、精度需要各自的属性数组，经验单独检查。
+ctr_stats_ready = fun (h) {
+  if (h < 0) { return false }
+  if (!variable_global_exists("human_intelligence")) { return false }
+  if (!variable_global_exists("human_charisma")) { return false }
+  if (!variable_global_exists("human_precision")) { return false }
+  if (!is_array(global.human_intelligence)) { return false }
+  if (!is_array(global.human_charisma)) { return false }
+  if (!is_array(global.human_precision)) { return false }
+  if (h >= array_length(global.human_intelligence)) { return false }
+  if (h >= array_length(global.human_charisma)) { return false }
+  if (h >= array_length(global.human_precision)) { return false }
+  return true
+}
+
+-- 给 arr[h] 加 gain，结果不超过 cap；返回实际提升量。
+-- 已达到 / 已超过上限的属性不动，返回 0。
+ctr_bump = fun (arr, h, gain, cap) {
+  let old = arr[h]
+  if (is_undefined(old)) { return 0 }
+  if (old >= cap) { return 0 }
+  let v = old + gain
+  if (v > cap) { v = cap }
+  arr[h] = v
+  return v - old
+}
+
+-- 执行培养。所有条件都在此刻重新校验；扣钱和记冷却放在属性写入之后。
+ctr_train = fun () {
+  let comp = ctr_my_company()
+  if (comp < 1) { return { ok: 0, why: "no_company", n: 0, cost: 0 } }
+  if (!is_array(mod.req_ids)) { return { ok: 0, why: "changed", n: 0, cost: 0 } }
+  let ids = mod.req_ids
+  let n = array_length(ids)
+  if (n < 1) { return { ok: 0, why: "no_staff", n: 0, cost: 0 } }
+  let key = ctr_month_key()
+  if (key < 0) { return { ok: 0, why: "changed", n: n, cost: 0 } }
+  if (!is_array(mod.last_month)) { mod.last_month = ctr_new_last() }
+  if (array_length(mod.last_month) < 31) { mod.last_month = ctr_new_last() }
+  if (ctr_last_month_of(comp) >= key) { return { ok: 0, why: "cooldown", n: n, cost: 0 } }
+  let reserve = ctr_reserve(comp)
+  let cost = ctr_cost(reserve, n)
+  if (cost < 1 or reserve < cost) { return { ok: 0, why: "no_money", n: n, cost: cost } }
+  let gain = ctr_gain()
+  if (gain < 1) { return { ok: 0, why: "maxed", n: n, cost: cost } }
+  let g_int = 0
+  let g_cha = 0
+  let g_pre = 0
+  let g_xp = 0
+  let xp_count = 0
+  if (variable_global_exists("human_xp") and is_array(global.human_xp)) {
+    xp_count = array_length(global.human_xp)
+  }
+  let i = 0
+  while (i < n) {
+    let h = floor(ids[i])
+    if (ctr_stats_ready(h)) {
+      g_int += ctr_bump(global.human_intelligence, h, gain, mod.stat_max)
+      g_cha += ctr_bump(global.human_charisma, h, gain, mod.stat_max)
+      g_pre += ctr_bump(global.human_precision, h, gain, mod.stat_max)
+    }
+    if (h >= 1 and h < xp_count) {
+      g_xp += ctr_bump(global.human_xp, h, gain, mod.stat_max)
+    }
+    i += 1
+  }
+  -- 四项都没有提升时，不扣钱、不占用本月的次数。
+  if (g_int + g_cha + g_pre + g_xp <= 0) { return { ok: 0, why: "maxed", n: n, cost: cost } }
+  global.company_rezerv[comp] = reserve - cost
+  mod.last_month[comp] = key
+  mod.req_ids = []
+  ctr_log("trained: company=" + string(comp) + " staff=" + string(n) + " cost=" + string(cost))
+  return { ok: 1, why: "", n: n, cost: cost, g_int: g_int, g_cha: g_cha, g_pre: g_pre, g_xp: g_xp }
+}
+
+ctr_why_text = fun (why) {
+  if (why == "no_company") { return txt("ctrain_msg_no_company") }
+  if (why == "no_staff") { return txt("ctrain_warn_no_staff") }
+  if (why == "no_money") { return txt("ctrain_warn_no_money") }
+  if (why == "maxed") { return txt("ctrain_msg_maxed") }
+  if (why == "cooldown") {
+    return txt("ctrain_cooldown_a") + ctr_month_text(ctr_last_month_of(ctr_my_company())) + txt("ctrain_cooldown_b")
+  }
+  return txt("ctrain_msg_changed")
+}
+
+-- 显示培养菜单。名单来自 mod.req_ids（点击「员工培养」时采集）
+ctr_show_menu = fun () {
+  let comp = mod.req_comp
+  if (comp < 1) {
+    mods_notify(txt("ctrain_title"), txt("ctrain_msg_no_company"), 0, 0)
+    return
+  }
+  let n = 0
+  if (is_array(mod.req_ids)) { n = array_length(mod.req_ids) }
+  let key = ctr_month_key()
+  let reserve = ctr_reserve(comp)
+  let cost = ctr_cost(reserve, n)
+  let gain = ctr_gain()
+  let msg = txt("ctrain_l_company") + ": " + ctr_company_name(comp)
+  msg = msg + "\n" + txt("ctrain_l_staff") + ": " + string(n)
+  msg = msg + "\n" + txt("ctrain_l_reserve") + ": " + ctr_commas(reserve)
+  msg = msg + "\n" + txt("ctrain_formula_a") + string(round(mod.cost_rate * 100)) + txt("ctrain_formula_b") + string(mod.cost_per_worker) + txt("ctrain_formula_c")
+  msg = msg + "\n" + txt("ctrain_l_cost") + ": " + ctr_commas(cost)
+  msg = msg + "\n" + txt("ctrain_l_effect") + ": " + txt("ctrain_effect_a") + string(gain) + txt("ctrain_effect_b") + string(mod.stat_max) + txt("ctrain_effect_c")
+  msg = msg + "\n" + txt("ctrain_limit")
+  let can = true
+  if (n < 1) {
+    can = false
+    msg = msg + "\n" + txt("ctrain_warn_no_staff")
+  } else if (cost < 1 or reserve < cost) {
+    can = false
+    msg = msg + "\n" + txt("ctrain_warn_no_money")
+  } else if (key < 0) {
+    can = false
+    msg = msg + "\n" + txt("ctrain_msg_changed")
+  } else if (ctr_last_month_of(comp) >= key) {
+    can = false
+    msg = msg + "\n" + txt("ctrain_cooldown_a") + ctr_month_text(ctr_last_month_of(comp)) + txt("ctrain_cooldown_b")
+  } else {
+    msg = msg + "\n" + txt("ctrain_ready")
+  }
+  let options = []
+  if (can) { array_push(options, [txt("ctrain_btn_train"), ctr_cb_train]) }
+  array_push(options, [txt("ctrain_btn_cancel"), ctr_cb_cancel])
+  ctr_log("menu: company=" + string(comp) + " staff=" + string(n) + " cost=" + string(cost))
+  create_question_many(txt("ctrain_title"), msg, options)
+}
+
+-- 菜单里点了「取消」/「返回」
+ctr_cb_cancel = fun () {
+}
+
+-- 菜单里点了「开始培养」：再确认一次
+ctr_cb_train = fun () {
+  let n = 0
+  if (is_array(mod.req_ids)) { n = array_length(mod.req_ids) }
+  let cost = ctr_cost(ctr_reserve(mod.req_comp), n)
+  create_question_many(txt("ctrain_title"), txt("ctrain_confirm_a") + ctr_commas(cost) + txt("ctrain_confirm_b"), [
+    [txt("ctrain_btn_yes"), ctr_cb_confirm],
+    [txt("ctrain_btn_back"), ctr_cb_cancel]
+  ])
+}
+
+-- 确认框里点了「确认」：执行并汇报
+ctr_cb_confirm = fun () {
+  let r = ctr_train()
+  if (r.ok == 1) {
+    let msg = txt("ctrain_done_a") + string(r.n) + txt("ctrain_done_b") + ctr_commas(r.cost)
+    msg = msg + "\n" + txt("ctrain_done_int") + " +" + ctr_commas(r.g_int)
+    msg = msg + " / " + txt("ctrain_done_cha") + " +" + ctr_commas(r.g_cha)
+    msg = msg + " / " + txt("ctrain_done_pre") + " +" + ctr_commas(r.g_pre)
+    msg = msg + "\n" + txt("ctrain_done_xp") + " +" + ctr_commas(r.g_xp)
+    msg = msg + "\n" + txt("ctrain_done_note")
+    mods_notify(txt("ctrain_title"), msg, 0, 0)
+  } else {
+    mods_notify(txt("ctrain_title"), ctr_why_text(r.why), 0, 0)
+  }
+}
+
+-- ============================================================
+-- 入口：游戏进行中按 F6
+-- ============================================================
+
+ctr_hotkey = fun () {
+  let pressed = keyboard_check_pressed(vk_f6)
+  if (!pressed) { return }
+  -- 有对话框开着时不响应（冻结期间 step 本来就不会被调用，这里只是保险）
+  if (instance_exists(o_window_q)) { return }
+  ctr_log("hotkey")
+  ctr_cb_entry()
+}
+
+-- 打开培养菜单：采集当前的公司与员工名单
+ctr_cb_entry = fun () {
+  let comp = ctr_my_company()
+  if (comp < 1) {
+    mods_notify(txt("ctrain_title"), txt("ctrain_msg_no_company"), 0, 0)
+    return
+  }
+  let ids = ctr_merge_scan(ctr_roster(comp), comp)
+  mod.req_comp = comp
+  mod.req_ids = ids
+  ctr_show_menu()
+}
+
+mod = {
+  name: "Company Training",
+  description: "Press F6 in game to open Staff Training: spend 10% x (1 + 0.002 x staff) of the company's reserve to raise Int / Cha / Pre / Experience by 10% of the cap for each participating employee. Once per month.",
+  name_uk: "Корпоративне навчання",
+  description_uk: "Натисніть F6 у грі, щоб відкрити «Навчання персоналу»: витратити 10% x (1 + 0.002 x кількість працівників) резерву компанії, щоб усі працівники отримали +10% від максимуму до Інтелекту / Харизми / Ретельності / Досвіду. Раз на місяць.",
+  name_ja: "社員研修",
+  description_ja: "ゲーム中に F6 を押すと「社員研修」が開きます: 会社の準備金の 10% x (1 + 0.002 x 従業員数) を消費し、全従業員の知性 / カリスマ / 正確さ / 職歴が上限の 10% ずつ上昇。毎月 1 回。",
+  name_ko: "사원 연수",
+  description_ko: "게임 중 F6 키로 '사원 연수'를 엽니다: 회사 준비금의 10% x (1 + 0.002 x 직원 수)을 소비해 전체 직원의 지성 / 매력 / 정밀 / 경험이 각각 최대치의 10%만큼 상승합니다. 매달 1회.",
+  name_zh: "公司培养",
+  description_zh: "游戏中按 F6 打开「公司培养」: 花费公司储备金的 10% x（1 + 0.002 x 员工数），让全体员工的智力 / 魅力 / 精度 / 经验各提升上限的 10%。每个自然月限一次。",
+  name_zht: "公司培養",
+  description_zht: "遊戲中按 F6 開啟「公司培養」: 花費公司儲備金的 10% x（1 + 0.002 x 員工數），讓全體員工的智力 / 魅力 / 精度 / 經驗各提升上限的 10%。每個自然月限一次。",
+  version: "1.9",
+
+  -- ===== 可调参数 =====
+  cost_rate: 0.10,       -- 费用 = 储备金 × cost_rate × (1 + cost_per_worker × 员工数)
+  cost_per_worker: 0.002,
+  gain_rate: 0.10,       -- 每项属性提升 = stat_max × gain_rate（四舍五入取整）
+  stat_max: 100,         -- 属性上限；已达到或超过上限的属性不再提升
+
+  -- ===== 运行时状态 =====
+  -- 各公司槽位上次培养的年月序号，-1 = 从未；随存档保存
+  last_month: [],
+  -- 打开菜单时采集的公司槽位与员工名单（只在打开菜单 → 确认这段时间内有效）
+  req_comp: -1,
+  req_ids: [],
+
+  start_game: fun () {
+    -- 词条注册：add_loc_strings 依赖 global.trans，必须放在这里而不能放文件顶层。
+    -- 每次进入游戏都重新注册（同 fx_kurumi 的做法）。
+    add_loc_strings(mods_csv_load("company_training", "\t"))
+    -- 每次进入游戏先清空冷却记录；读档时 load_data 会写回存档里的值
+    mod.last_month = ctr_new_last()
+    mod.req_comp = -1
+    mod.req_ids = []
+  },
+
+  -- 对话框打开期间（游戏冻结时）不会被调用；只在没有对话框的普通帧里响应按键
+  step: fun () {
+    ctr_hotkey()
+  },
+
+  save_data: fun () {
+    let last = mod.last_month
+    if (!is_array(last)) { last = [] }
+    let st = { v: 2, last_month: last }
+    return st
+  },
+
+  load_data: fun (state) {
+    -- 先恢复默认，再按存档覆盖（顺序不能反）
+    mod.last_month = ctr_new_last()
+    if (!is_struct(state)) { return }
+    if (!variable_struct_exists(state, "last_month")) { return }
+    let src = state.last_month
+    if (!is_array(src)) { return }
+    let i = 0
+    while (i < array_length(src) and i < array_length(mod.last_month)) {
+      let v = src[i]
+      if (!is_undefined(v) and !is_string(v)) { mod.last_month[i] = v }
+      i += 1
+    }
+  }
+}
+
+return mod
